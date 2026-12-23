@@ -25,19 +25,19 @@ namespace BibliotecaWeb.Controllers
 
         public async Task<IActionResult> Index()
         {
-            // Obter usu·rio/roles via UserManager
+            // Obter usu√°rio/roles via UserManager
             var usuario = await _userManager.GetUserAsync(User);
             var userName = usuario?.UserName ?? User.Identity?.Name ?? "Convidado";
             var roles = usuario is not null ? await _userManager.GetRolesAsync(usuario) : new List<string>();
             var rolesString = string.Join(", ", roles);
 
-            // armazenar na sess„o
+            // armazenar na sess√£o
             if (string.IsNullOrEmpty(HttpContext.Session.GetString(SessionKeyUserName)))
             {
                 HttpContext.Session.SetString(SessionKeyUserName, userName);
             }
 
-            // armazenar o(s) perfil(is) do usu·rio na sess„o
+            // armazenar o(s) perfil(is) do usu√°rio na sess√£o
             if (string.IsNullOrEmpty(HttpContext.Session.GetString(SessionKeyUserRoles)))
             {
                 HttpContext.Session.SetString(SessionKeyUserRoles, rolesString);

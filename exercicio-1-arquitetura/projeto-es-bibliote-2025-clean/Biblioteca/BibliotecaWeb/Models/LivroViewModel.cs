@@ -15,7 +15,7 @@ namespace Models
         [StringLength(50)]
         public string? Nome { get; set; }
         [DataType(DataType.Date)]
-        [Display(Name = "Data Publicação")]
+        [Display(Name = "Data PublicaÃ§Ã£o")]
         public DateTime? DataPublicacao { get; set; }
         [StringLength(300)]
         public string? Resumo { get; set; }

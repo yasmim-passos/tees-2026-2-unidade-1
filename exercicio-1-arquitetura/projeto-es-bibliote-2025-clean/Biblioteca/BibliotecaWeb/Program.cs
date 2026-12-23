@@ -38,7 +38,7 @@ namespace BibliotecaWeb
             builder.Services.AddScoped<IItemAcervoService, ItemAcervoService>();
 
 
-            // configura��o do envio de emails para o usu�rio
+            // configuração do envio de emails para o usuário
             builder.Services.AddTransient<IEmailSender, EmailSender>();
 
             builder.Services.AddAutoMapper(AppDomain.CurrentDomain.GetAssemblies());
