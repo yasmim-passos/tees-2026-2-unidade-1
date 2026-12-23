@@ -3,6 +3,8 @@ using BibliotecaAPI.Filter;
 using Core;
 using Infrastructure.Data;
 using Infrastructure.Identity;
+using Infrastructure.Repositories;
+using Core.Repository;
 using Core.Service;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +25,8 @@ namespace BibliotecaAPI
             builder.Services.AddEndpointsApiExplorer();
             builder.Services.AddSwaggerGen();
             
+            builder.Services.AddTransient<IAutorRepository, AutorRepository>();
+            builder.Services.AddTransient<ILivroRepository, LivroRepository>();
             builder.Services.AddTransient<IAutorService, AutorService>();
             builder.Services.AddTransient<ILivroService, LivroService>();
             
