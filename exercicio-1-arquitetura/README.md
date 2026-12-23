@@ -10,9 +10,10 @@ Projeto original: https://github.com/marcosdosea/biblioteca-es/tree/master/Codig
 | **Arquitetura 1 desta entrega** | **Clean Architecture**, em `projeto-es-bibliote-2025-clean/` |
 | **Arquitetura 2 desta entrega** | **Hexagonal (Ports & Adapters)** |
 | **Pasta** | `projeto-es-biblioteca-2025-hexagonal/Codigo2025/Biblioteca/` |
+| **Documentação de cada uma** | [`clean-readme.md`](clean-readme.md) e [`hexagonal-readme.md`](hexagonal-readme.md) |
 | **Onde as duas ficam** | branch `main` — as duas arquiteturas convivem no repositório, uma pasta para cada |
 
-> **Status:** entrega concluída — documentação, implementação, integração e verificação. Build com êxito, 23 testes verdes (14 em `ServiceTests` + 9 em `BibliotecaWebTests`) e o domínio sem nenhuma referência a Entity Framework. Números e saídas literais nas seções 7 e 8 e em [`TESTES.md`](TESTES.md).
+> **Status:** entrega concluída — documentação, implementação, integração e verificação. Build com êxito nas duas arquiteturas, com o domínio sem nenhuma referência a Entity Framework. Testes verdes: 15 na Clean (6 em `ServiceTests` + 9 em `BibliotecaWebTests`) e 23 na Hexagonal (14 + 9). Números e saídas literais nas seções 7 e 8 e em [`TESTES.md`](TESTES.md).
 
 ---
 
@@ -78,7 +79,7 @@ if (autor.DataNascimento.Year < 1000)
     throw new ServiceException("O ano de nascimento de autor deve ser maior do que 1000. ...");
 ```
 
-Mesmo assim, os 6 testes de `ServiceTests/AutorServiceTests.cs` precisam montar um `DbContextOptionsBuilder` com `UseInMemoryDatabase` para exercitá-la. É preciso simular o Entity Framework para testar uma comparação de inteiros. **Esse é o custo que a inversão elimina.**
+Nenhum dos 6 testes de `ServiceTests/AutorServiceTests.cs` exercita essa regra. E, para testá-la, seria preciso montar um `DbContextOptionsBuilder` com `UseInMemoryDatabase`, como os 6 já fazem, porque o serviço só existe com um `DbContext`: é preciso simular o Entity Framework para testar uma comparação de inteiros. **Esse é o custo que a inversão elimina.**
 
 ### 1.4 Linha de base — testes antes de qualquer alteração
 
@@ -135,141 +136,86 @@ Onion propõe círculos concêntricos: Domain Model → Domain Services → Appl
 
 ## 3. Escopo — uma fatia vertical
 
-Conforme o slide *"O ESCOPO É UMA FATIA VERTICAL"*: não migramos o sistema inteiro.
+Conforme o slide *"O ESCOPO É UMA FATIA VERTICAL"*: não migramos o sistema inteiro. O agregado comum às duas entregas é `Autor`, feito de ponta a ponta — do controller ao banco.
 
-**Dentro do escopo** — agregado `Autor`, de ponta a ponta:
+| | Clean | Hexagonal |
+|---|---|---|
+| Agregados adaptados | `Autor`, `Editora`, `Livro` e `ItemAcervo` | `Autor` |
+| Serviços que ainda acessam o contexto | nenhum | `Editora`, `Livro` e `ItemAcervo`, no projeto `Service` legado |
+| Entidades, telas e esquema do banco | mantidos | mantidos |
+| Estilo externo (monolito) | mantido | mantido |
 
-```
-AutoresController (API)          ─┐
-AutorController (Web)            ─┴→ IAutorService (porta de entrada)
-                                        → AutorService (hexágono, regra de negócio)
-                                            → IAutorRepositorioPort (porta de saída)
-                                                → AutorRepositorioEF (adaptador, EF + MySQL)
-                                                → AutorRepositorioEmMemoria (adaptador, testes)
-```
-
-**Fora do escopo, e por quê:**
-
-| Item | Situação |
-|---|---|
-| `Editora`, `Livro`, `ItemAcervo`, `Pessoa`, `Emprestimo`, `Devolucao`, `Doacao` | permanecem no projeto `Service` legado, acessando o contexto diretamente |
-| Identity / autenticação | muda de projeto (sai do `Core`), não muda de arquitetura |
-| Views `.cshtml`, `Util`, AutoMapper, `BibliotecaWebTests` | intocados |
-| Banco, migrations, `appsettings.json` | intocados |
-| Estilo externo (monolito) | intocado — é a pergunta do encontro 01 |
+O caminho completo de cada uma está na seção 1 de [`clean-readme.md`](clean-readme.md) e de [`hexagonal-readme.md`](hexagonal-readme.md).
 
 ---
 
-## 4. A porta e o adaptador
+## 4. A interface de persistência e o adaptador
 
-### 4.1 A porta de persistência, declarada no domínio
+Nas duas entregas, a interface fica no `Core`, que **não referencia nenhum projeto e nenhum pacote NuGet**, e a implementação com Entity Framework fica fora dele.
 
-`Core/Ports/Saida/IAutorRepositorioPort.cs` — projeto `Core`, que após a adaptação **não referencia nenhum projeto e nenhum pacote NuGet**.
+| | Clean | Hexagonal |
+|---|---|---|
+| Interface, no domínio | `Core/Repository/IAutorRepository.cs` | `Core/Ports/Saida/IAutorRepositorioPort.cs` |
+| Adaptador com Entity Framework | `Infrastructure/Repositories/AutorRepository.cs` | `Adapters/Persistencia/EntityFramework/AutorRepositorioEF.cs` |
+| Adaptador em memória, para testes | — | `ServiceTests/Fakes/AutorRepositorioEmMemoria.cs` |
+| Serviço que usa a interface | `Service/AutorService.cs` | `Application/AutorService.cs` |
+
+O `AutorService`, que antes recebia o `BibliotecaContext`, passou a receber a interface. Na Clean:
 
 ```csharp
-namespace Core.Ports.Saida;
-
-public interface IAutorRepositorioPort
+// Service/AutorService.cs
+public class AutorService : IAutorService
 {
-    uint Create(Autor autor);
-    void Edit(Autor autor);
-    void Delete(uint id);
-    Autor? Get(uint id);
-    IEnumerable<Autor> GetAll();
-    IEnumerable<AutorDto> GetByNome(string nome);
-    DatatableResponse<Autor> GetDataPage(DatatableRequest request);
+    private readonly IAutorRepository _autorRepository;
+
+    public AutorService(IAutorRepository autorRepository)
+    {
+        _autorRepository = autorRepository;
+    }
+    // ...
 }
 ```
 
-**Porta mínima, por decisão.** A porta declara **apenas os 7 métodos que `IAutorService` expõe** — não os 11 métodos públicos da classe `AutorService` original. Os outros quatro (`GetAllOrderByNome`, `GetCountAutores`, `GetByName`, `GetOrderByDescending`) não são chamados por nenhum controller, view ou teste do projeto, e não migraram. O princípio: **a porta declara o que o domínio precisa, não o que o banco sabe fazer.** A entrega Clean do grupo tomou a decisão oposta e levou os 11 — o contraste está na seção 7.
-
-### 4.2 O adaptador com Entity Framework, fora do domínio
-
-`Adapters/Persistencia/EntityFramework/AutorRepositorioEF.cs` — projeto `Adapters`, que concentra os pacotes `MySql.EntityFrameworkCore` e `Microsoft.EntityFrameworkCore.*` e referencia `Core`.
-
-As queries LINQ vêm **copiadas** do `AutorService` original, sem alteração de comportamento. As validações de regra de negócio **não** vêm junto: elas ficam no hexágono.
-
-### 4.3 O segundo adaptador da mesma porta
-
-`ServiceTests/Fakes/AutorRepositorioEmMemoria.cs` — implementação sobre `List<Autor>`, **sem nenhum `using` de Entity Framework**. É o que torna a regra de negócio testável sem banco.
+O código das interfaces e dos adaptadores está na seção 2 de [`clean-readme.md`](clean-readme.md) e de [`hexagonal-readme.md`](hexagonal-readme.md).
 
 ---
 
 ## 5. Distribuição das responsabilidades
 
-| Projeto | Papel | Responsabilidade | Depende de |
-|---|---|---|---|
-| `Core` | **hexágono — domínio** | entidades, DTOs, `ServiceException`, porta de entrada, porta de saída | nada |
-| `Application` | **hexágono — aplicação** | orquestra o caso de uso e aplica a regra de negócio (ano de nascimento) | `Core` |
-| `Adapters` | **adaptador de saída** | `BibliotecaContext`, mapeamento relacional, queries LINQ, Identity | `Core`, EF, MySQL |
-| `BibliotecaAPI` | **adaptador de entrada** | HTTP/REST, Swagger, AutoMapper, filtros de exceção, **composition root** | todos |
-| `BibliotecaWeb` | **adaptador de entrada** | MVC, Razor, Identity, **composition root** | todos |
-| `Service` | legado | agregados não migrados | `Core`, `Adapters` |
-| `ServiceTests` | testes | regressão (com adaptador EF) e isolamento (com adaptador em memória) | `Application`, `Service` e, por transitividade, `Core` e `Adapters` |
-| `Util` | utilitário | validadores de CPF, CEP, telefone | — |
+| Responsabilidade | Clean | Hexagonal |
+|---|---|---|
+| Entidades, DTOs e interfaces | `Core` | `Core` |
+| Casos de uso e regra de negócio | `Service` | `Application` |
+| Entity Framework, MySQL e Identity | `Infrastructure` | `Adapters` |
+| HTTP, telas e injeção de dependência | `BibliotecaAPI` e `BibliotecaWeb` | `BibliotecaAPI` e `BibliotecaWeb` |
+| Agregados não adaptados | — | `Service` (legado) |
 
 ### Regra de dependência
 
 ```
-        ADAPTADORES DE ENTRADA (driving)
-        BibliotecaAPI        BibliotecaWeb
-              │                    │
-              └────────┬───────────┘
-                       ▼
-        ╔══════════════════════════════════════╗
-        ║  PORTA DE ENTRADA                    ║
-        ║  Core.Ports.Entrada.IAutorService    ║
-        ║              │                       ║
-        ║              ▼                       ║
-        ║  Application.AutorService            ║   HEXÁGONO
-        ║  (regra: ano de nascimento > 1000)   ║   zero EF
-        ║              │                       ║
-        ║              ▼                       ║
-        ║  PORTA DE SAÍDA                      ║
-        ║  Core.Ports.Saida.                   ║
-        ║       IAutorRepositorioPort          ║
-        ╚══════════════════════════════════════╝
-                       ▲
-              ┌────────┴────────┐
-              │                 │
-    AutorRepositorioEF   AutorRepositorioEmMemoria
-    (Adapters, EF+MySQL)  (ServiceTests, zero EF)
-         ADAPTADORES DE SAÍDA (driven)
+Clean:      Service     → Core ← Infrastructure
+Hexagonal:  Application → Core ← Adapters
 ```
 
-| Projeto | PODE referenciar | NÃO PODE referenciar |
-|---|---|---|
-| `Core` | nada | EF, MySQL, ASP.NET, `Application`, `Adapters` |
-| `Application` | `Core` | EF, MySQL, `Adapters`, `Service`, ASP.NET |
-| `Adapters` | `Core`, EF, MySQL | `Application`, `Service`, ASP.NET MVC |
-| `Service` (legado) | `Core`, `Adapters` | `Application` |
-| `BibliotecaAPI` / `BibliotecaWeb` | todos | — (é o composition root) |
+**A seta que importa** é a da direita: a implementação conhece a interface, e a interface não conhece a implementação. As aplicações referenciam os dois lados porque é nelas que a injeção de dependência é montada.
 
-**A seta que importa:** `Adapters → Core`, nunca `Core → Adapters`. A implementação conhece o contrato; o contrato não conhece a implementação.
+A tabela completa e o desenho de cada uma estão na seção 3 de [`clean-readme.md`](clean-readme.md) e de [`hexagonal-readme.md`](hexagonal-readme.md).
 
 ---
 
 ## 6. O que mudou e o que permaneceu
 
-### Mudou
+**Mudou, nas duas entregas:**
 
-1. O Entity Framework saiu do `Core` — `Core.csproj` fica sem nenhum `PackageReference`.
-2. `BibliotecaContext` e o Identity mudaram de projeto (`Core` → `Adapters`). **Mudaram de arquivo, não de conteúdo**: o `OnModelCreating` é o mesmo.
-3. Nasceu a porta de saída `IAutorRepositorioPort`, declarada no domínio.
-4. `AutorService` mudou de projeto (`Service` → `Application`) e passou a depender da porta em vez do `DbContext`. O antigo `Service/AutorService.cs` foi **removido** na integração: restou uma única classe `AutorService` no projeto, em `Application/`.
-5. `IAutorService` foi reclassificada como porta de entrada (`Core/Ports/Entrada/`).
-6. Os dois `Program.cs` passaram a resolver `IAutorService` para `Application.AutorService` e `IAutorRepositorioPort` para `AutorRepositorioEF` — a ligação porta/adaptador acontece só no composition root.
-7. A regra de negócio ganhou testes que rodam sem banco — ela não tinha nenhum.
+1. O Entity Framework saiu do `Core`: o `Core.csproj` ficou sem nenhum `PackageReference`.
+2. `BibliotecaContext` e o Identity mudaram de projeto, para `Infrastructure` na Clean e `Adapters` na Hexagonal. O mapeamento é o mesmo.
+3. Nasceu a interface de persistência no domínio.
+4. O `AutorService` passou a depender da interface em vez do `DbContext`.
+5. Os dois `Program.cs` passaram a ligar a interface à implementação.
 
-### Permaneceu igual
+**Permaneceu igual, nas duas entregas:** as entidades, as assinaturas de `IAutorService`, o mapeamento relacional, a lógica dos controllers, os 9 testes de `BibliotecaWebTests` e todos os `Assert` de `AutorServiceTests`.
 
-- `Core/Autor.cs` e todas as demais entidades — nenhuma linha alterada.
-- As assinaturas de `IAutorService`.
-- O mapeamento relacional e o comportamento das queries.
-- A lógica dos controllers — muda apenas a linha de `using`.
-- Views `.cshtml`, `Util`, AutoMapper, migrations, `appsettings.json`, o banco.
-- Os 9 testes de `BibliotecaWebTests`.
-- **Os 6 testes de `AutorServiceTests`** — mudou uma linha só, a que monta o serviço (`new AutorService(new AutorRepositorioEF(context))`); nenhum `Assert` foi tocado.
+A lista completa está na seção 4 de [`clean-readme.md`](clean-readme.md) e de [`hexagonal-readme.md`](hexagonal-readme.md).
 
 ---
 
@@ -302,7 +248,7 @@ Duas observações que valem por si:
 
 A Clean inverteu **quatro agregados**: `Core/Repository/` declara `IAutorRepository`, `IEditoraRepository`, `ILivroRepository` e `IItemAcervoRepository`, com as quatro implementações correspondentes em `Infrastructure/Repositories/`. O resultado é que na pasta da Clean, procurar `BibliotecaContext` dentro de `Service/` não devolve nenhuma ocorrência: o projeto de serviços inteiro ficou livre do Entity Framework.
 
-Esta entrega inverteu **um agregado**. Foi decisão de escopo, declarada na seção 3 — *fatia vertical*: `Editora`, `Livro` e `ItemAcervo` continuam no projeto `Service` legado, recebendo `BibliotecaContext` por injeção. Em quantidade de código coberto, a Clean vai mais longe.
+A Hexagonal inverteu **um agregado**. Foi decisão de escopo — *fatia vertical*, seção 3: `Editora`, `Livro` e `ItemAcervo` continuam no projeto `Service` legado, recebendo `BibliotecaContext` por injeção. Em quantidade de código coberto, a Clean vai mais longe.
 
 | | Clean | Hexagonal |
 |---|---|---|
@@ -313,7 +259,7 @@ Esta entrega inverteu **um agregado**. Foi decisão de escopo, declarada na seç
 
 `IAutorRepository` declara **11 métodos**; `IAutorRepositorioPort`, **7**. A diferença não é de estilo: quatro dos onze — `GetAllOrderByNome`, `GetCountAutores`, `GetByName` e `GetOrderByDescending` — **não têm nenhum chamador no projeto**. Procurar por cada um deles na pasta da Clean devolve exatamente duas linhas: a declaração na interface e a implementação no repositório. São métodos que já existiam na classe `AutorService` original e foram levados junto na migração.
 
-A porta desta entrega declara só os 7 métodos que `IAutorService` expõe. **A porta descreve a necessidade do domínio; um contrato de 11 métodos descreve as capacidades do banco.** É a mesma regra de dependência com contratos de larguras diferentes.
+A porta da Hexagonal declara só os 7 métodos que `IAutorService` expõe. **A porta descreve a necessidade do domínio; um contrato de 11 métodos descreve as capacidades do banco.** É a mesma regra de dependência com contratos de larguras diferentes.
 
 **3. A forma das assinaturas.**
 
@@ -362,36 +308,33 @@ E o que é literalmente idêntico nas duas:
 
 As diferenças reais são três, e nenhuma delas é sobre qual arquitetura é melhor:
 
-1. **Alcance** — a Clean inverteu quatro agregados; esta entrega, um, por escolha de escopo.
+1. **Alcance** — a Clean inverteu quatro agregados; a Hexagonal, um, por escolha de escopo.
 2. **Largura do contrato** — 11 métodos (4 sem chamador) contra 7: a diferença entre um contrato que descreve o banco e um que descreve a necessidade do domínio.
 3. **Demonstrabilidade** — dois adaptadores na mesma porta transformam o isolamento em teste executável; com um adaptador só, ele permanece correto, mas verificável apenas por leitura.
 
-Em uma frase: **a Clean do grupo aplicou a regra em mais lugares; esta entrega aplicou em um lugar só e a tornou verificável por teste.**
+Em uma frase: **a Clean do grupo aplicou a regra em mais lugares; a Hexagonal aplicou em um lugar só e a tornou verificável por teste.**
 
 ---
 
 ## 8. Como verificar
 
+Os comandos são os mesmos nas duas entregas; muda a pasta e o projeto que hospeda o serviço.
+
+**Clean:**
+
+```bash
+cd projeto-es-bibliote-2025-clean/Biblioteca
+grep -rn "EntityFrameworkCore\|MySql" Core/ Service/ --include=*.cs --include=*.csproj   # saída vazia
+dotnet build Biblioteca.sln --nologo
+dotnet test ServiceTests/ServiceTests.csproj --nologo
+dotnet test BibliotecaWebTests/BibliotecaWebTests.csproj --nologo
+```
+
+**Hexagonal:**
+
 ```bash
 cd projeto-es-biblioteca-2025-hexagonal/Codigo2025/Biblioteca
-```
-
-**O domínio não conhece o banco** — a saída tem de ser vazia:
-
-```bash
-grep -rn "EntityFrameworkCore\|MySql" Core/ Application/ --include=*.cs --include=*.csproj
-```
-
-**Sentido das dependências:**
-
-```bash
-dotnet list Core/Core.csproj reference
-dotnet list Application/Application.csproj reference
-```
-
-**Compilação e testes:**
-
-```bash
+grep -rn "EntityFrameworkCore\|MySql" Core/ Application/ --include=*.cs --include=*.csproj   # saída vazia
 dotnet build Biblioteca.sln --nologo
 dotnet test ServiceTests/ServiceTests.csproj --nologo
 dotnet test BibliotecaWebTests/BibliotecaWebTests.csproj --nologo
@@ -399,20 +342,15 @@ dotnet test BibliotecaWebTests/BibliotecaWebTests.csproj --nologo
 
 ### Resultado
 
-Medido em 13/09/2026, nesta pasta, com .NET SDK 8.0.425. As saídas literais estão em [`TESTES.md`](TESTES.md).
+Medido em 13/09/2026 com .NET SDK 8.0.425. As saídas literais estão em [`TESTES.md`](TESTES.md).
 
-| Verificação | Antes | Depois |
-|---|---|---|
-| Compilação da solução | êxito | **êxito, 0 erros** |
-| `ServiceTests` | 6 aprovados, 0 falhas | **14 aprovados, 0 falhas** (6 originais + 8 novos) |
-| `BibliotecaWebTests` | 9 aprovados, 0 falhas | **9 aprovados, 0 falhas** |
-| Testes da regra de negócio sem EF | 0 (não existiam) | **2** |
-| Testes que rodam sem EF | 0 | **8** |
-| EF em `Core/` + `Application/` | 7 ocorrências em `Core/` | **nenhuma — saída vazia** |
-| Pacotes NuGet em `Core.csproj` | 4 | **0** |
-| Referências de projeto de `Core` | — | **nenhuma** |
-| Referências de projeto de `Application` | — | **uma: `Core`** |
-| `Assert` alterados em `AutorServiceTests` | — | **0** |
+| Verificação | Antes | Clean | Hexagonal |
+|---|---|---|---|
+| Compilação da solução | êxito | **êxito, 0 erros** | **êxito, 0 erros** |
+| `ServiceTests` | 6 aprovados | **6 aprovados, 0 falhas** | **14 aprovados, 0 falhas** (6 originais + 8 novos) |
+| `BibliotecaWebTests` | 9 aprovados | **9 aprovados, 0 falhas** | **9 aprovados, 0 falhas** |
+| EF no domínio e nos serviços do Autor | 7 ocorrências só em `Core/` | **nenhuma** | **nenhuma** |
+| Pacotes NuGet em `Core.csproj` | 4 | **0** | **0** |
 
 ---
 
@@ -420,13 +358,14 @@ Medido em 13/09/2026, nesta pasta, com .NET SDK 8.0.425. As saídas literais est
 
 **Pré-requisitos**
 
-- .NET SDK 8.0 ou superior (validado com 8.0.425)
+- .NET SDK 8.0 (validado com 8.0.425). Com um SDK mais novo, é preciso ter também o runtime do .NET 8 e do ASP.NET Core 8: sem eles o projeto compila, mas os testes e as aplicações não rodam
 - MySQL para executar a aplicação (os testes usam banco em memória e não precisam de MySQL)
 
 **Executar**
 
 ```bash
-cd projeto-es-biblioteca-2025-hexagonal/Codigo2025/Biblioteca
+cd projeto-es-bibliote-2025-clean/Biblioteca                      # Clean
+# cd projeto-es-biblioteca-2025-hexagonal/Codigo2025/Biblioteca   # Hexagonal
 dotnet run --project BibliotecaWeb    # aplicação MVC
 dotnet run --project BibliotecaAPI    # API + Swagger
 ```
@@ -435,7 +374,7 @@ As connection strings `BibliotecaDatabase` e `IdentityDatabase` ficam nos `appse
 
 ---
 
-## 10. Como esta entrega se relaciona com a do grupo
+## 10. Como as duas entregas se relacionam
 
 As duas arquiteturas ficam lado a lado na branch `main`, **uma pasta para cada** — que é o que o slide EXTRA pede ao aceitar *"uma branch ou pasta própria"*. Nenhuma das duas depende da outra para compilar ou rodar os testes.
 
@@ -452,4 +391,6 @@ Como as duas pastas estão no mesmo lugar, os comandos da seção 8 podem ser ro
 
 ## Documentos
 
+- [`clean-readme.md`](clean-readme.md) — documentação da entrega Clean
+- [`hexagonal-readme.md`](hexagonal-readme.md) — documentação da entrega Hexagonal
 - [`TESTES.md`](TESTES.md) — saídas literais do `dotnet test`, da verificação de pureza e do sentido das dependências, antes e depois da adaptação

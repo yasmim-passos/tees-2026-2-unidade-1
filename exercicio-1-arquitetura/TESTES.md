@@ -73,7 +73,7 @@ Core/Identity/Data/IdentityContext.cs:3:using Microsoft.EntityFrameworkCore;
 
 ### Sintoma nos testes
 
-`ServiceTests/AutorServiceTests.cs` precisa montar um `DbContext` para exercitar a regra de negócio, que é uma única comparação de inteiros:
+`ServiceTests/AutorServiceTests.cs` precisa montar um `DbContext` só para construir o serviço. Testar a regra de negócio, que é uma única comparação de inteiros, exigiria o mesmo:
 
 ```csharp
 var builder = new DbContextOptionsBuilder<BibliotecaContext>();
