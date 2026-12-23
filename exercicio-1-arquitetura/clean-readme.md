@@ -104,8 +104,10 @@ A ligação acontece só no `Program.cs` de cada aplicação. Na `BibliotecaAPI`
 ```csharp
 builder.Services.AddTransient<IAutorRepository, AutorRepository>();
 builder.Services.AddTransient<ILivroRepository, LivroRepository>();
+builder.Services.AddTransient<IEditoraRepository, EditoraRepository>();
 builder.Services.AddTransient<IAutorService, AutorService>();
 builder.Services.AddTransient<ILivroService, LivroService>();
+builder.Services.AddTransient<IEditoraService, EditoraService>();
 ```
 
 A `BibliotecaWeb` registra os quatro repositórios e os quatro serviços com `AddScoped`.

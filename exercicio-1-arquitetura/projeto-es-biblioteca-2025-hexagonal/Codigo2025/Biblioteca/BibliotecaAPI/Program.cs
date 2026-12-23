@@ -29,6 +29,7 @@ namespace BibliotecaAPI
             builder.Services.AddTransient<IAutorService, AutorService>();
             builder.Services.AddTransient<IAutorRepositorioPort, AutorRepositorioEF>();
             builder.Services.AddTransient<ILivroService, LivroService>();
+            builder.Services.AddTransient<IEditoraService, EditoraService>();
             
             builder.Services.AddAutoMapper(AppDomain.CurrentDomain.GetAssemblies());
 
